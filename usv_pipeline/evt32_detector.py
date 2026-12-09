@@ -1,164 +1,83 @@
 #!/usr/bin/env python3
 """
-CSV Beep Filter Script - Flexible Version
-Processes CSV files to identify alignment beeps from EVT32 events
-Saves output to current working directory
+Find the 5-beep alignment signal among the EVT32 markers of a behavioral event CSV export,
+and save the five beep rows to an Excel file in the current directory.
 """
 
-import pandas as pd
-import numpy as np
-import sys
 import os
+import sys
+
+import numpy as np
+import pandas as pd
+
+from usv_pipeline.sync import BEEP_COUNT, BEEP_SPACING_S, SPACING_TOLERANCE_S, find_beep_train
+
+EVENT_COL = 0  # event type (EVT32, Frame Marker, ...)
+TIME_COL = 4   # timestamp in seconds
+
+
+def load_evt32_events(csv_file_path):
+    """Return the EVT32 rows of an event export as a DataFrame sorted by time.
+
+    The export has no header; column 0 is the event type and column 4 the timestamp in seconds.
+    Event names are compared after stripping whitespace, and timestamps are parsed as numbers:
+    a single non-numeric cell (a header line, a blank) would otherwise make pandas read the whole
+    column as text, and sorting text puts "10.5" before "9.2".
+    """
+    df = pd.read_csv(csv_file_path, header=None, skipinitialspace=True)
+    events = df[df[EVENT_COL].astype(str).str.strip() == 'EVT32'].copy()
+    events[TIME_COL] = pd.to_numeric(events[TIME_COL], errors='coerce')
+    events = events.dropna(subset=[TIME_COL])
+    return events.sort_values(by=TIME_COL, kind='stable').reset_index(drop=True)
+
 
 def find_alignment_beeps_in_csv(csv_file_path, output_dir=None):
     """
-    Find 5 alignment beeps from EVT32 events in CSV file.
-    
+    Find the 5 alignment beeps among the EVT32 events in a CSV export and save them to Excel.
+
     Args:
         csv_file_path: Path to input CSV file
         output_dir: Directory to save output (default: current directory)
-    
+
     Returns:
-        DataFrame with the 5 alignment beeps
+        DataFrame with the 5 alignment beeps, or None if they can't be found
     """
-    
     print(f"Loading CSV file: {csv_file_path}")
-    
-    # Read CSV file without header
-    df = pd.read_csv(csv_file_path, header=None)
-    
-    print(f"Total rows in CSV: {len(df)}")
-    print(f"Columns: {len(df.columns)}")
-    
-    # Use fixed column indices based on known CSV structure
-    event_col = 0  # First column: Event type (EVT32, Frame Marker, etc.)
-    time_col = 4   # Fifth column: Timestamp
-    
-    print(f"\nUsing columns: Event (col {event_col}), Time (col {time_col})")
-    print("First few rows:")
-    print(df.iloc[:3, [event_col, time_col]])
-    
-    # Filter for EVT32
-    evt32_df = df[df[event_col] == 'EVT32'].copy()
-    evt32_df = evt32_df.sort_values(by=time_col).reset_index(drop=True)
-    
-    print(f"\nFound {len(evt32_df)} EVT32 events")
-    
+    evt32_df = load_evt32_events(csv_file_path)
+    print(f"Found {len(evt32_df)} EVT32 events")
     if len(evt32_df) == 0:
         print("ERROR: No EVT32 events found in CSV")
         return None
-    
-    # Show all EVT32 events
-    print("\nAll EVT32 events (chronological):")
-    for idx, row in evt32_df.iterrows():
-        print(f"  {idx+1}. Time: {row[time_col]:.4f}s")
-    
-    # Known characteristics of alignment beeps
-    EXPECTED_SPACING_MS = 254  # milliseconds
-    EXPECTED_SPACING_SEC = EXPECTED_SPACING_MS / 1000
-    SPACING_TOLERANCE_SEC = 0.010  # 10ms tolerance
-    
-    print(f"\nSearching for 5 beeps spaced ~{EXPECTED_SPACING_MS}ms apart...")
-    print(f"Tolerance: ±{SPACING_TOLERANCE_SEC*1000:.1f}ms")
-    
-    # Convert timestamps to numpy array
-    timestamps = evt32_df[time_col].values
-    
-    # Look for 5 consecutive events with consistent spacing
-    best_cluster = None
-    best_score = float('inf')
-    
-    for i in range(len(timestamps) - 4):
-        cluster_times = timestamps[i:i+5]
-        spacings = np.diff(cluster_times)
-        spacing_errors = np.abs(spacings - EXPECTED_SPACING_SEC)
-        max_error = np.max(spacing_errors)
-        avg_error = np.mean(spacing_errors)
-        
-        if max_error < SPACING_TOLERANCE_SEC:
-            avg_spacing_ms = np.mean(spacings) * 1000
-            spacing_variation = (np.max(spacings) - np.min(spacings)) * 1000
-            
-            print(f"\n  Candidate cluster starting at index {i+1}:")
-            print(f"    Times: {[f'{t:.4f}' for t in cluster_times]}")
-            print(f"    Spacings: {[f'{s*1000:.2f}' for s in spacings]} ms")
-            print(f"    Average spacing: {avg_spacing_ms:.2f}ms")
-            print(f"    Spacing error: {avg_error*1000:.2f}ms")
-            print(f"    Variation: {spacing_variation:.2f}ms")
-            
-            if avg_error < best_score:
-                best_score = avg_error
-                best_cluster = (i, cluster_times)
-    
-    if best_cluster is None:
-        print("\nERROR: Could not find 5 EVT32 events with ~254ms spacing")
+
+    print(f"Searching for {BEEP_COUNT} beeps spaced ~{BEEP_SPACING_S * 1000:.0f}ms apart "
+          f"(tolerance ±{SPACING_TOLERANCE_S * 1000:.1f}ms)...")
+    timestamps = evt32_df[TIME_COL].to_numpy(dtype=float)
+    beep_times = find_beep_train(timestamps)
+    if beep_times is None:
+        print(f"ERROR: Could not find {BEEP_COUNT} EVT32 events with ~254ms spacing")
         return None
-    
-    # Extract the best cluster
-    start_idx, cluster_times = best_cluster
-    beep_df = evt32_df.iloc[start_idx:start_idx+5].copy()
-    
-    # Calculate spacings for each beep
-    spacings_list = [None]  # First beep has no previous spacing
-    timestamps = beep_df[time_col].values
-    for i in range(1, 5):
-        spacing_ms = (timestamps[i] - timestamps[i-1]) * 1000
-        spacings_list.append(f"{spacing_ms:.3f} ms")
-    
-    # Add informative columns
-    beep_df['Beep_Label'] = [f'Beep_{i}' for i in range(1, 6)]
-    beep_df['Spacing_from_Previous'] = spacings_list
-    beep_df['Beep_Number'] = range(1, 6)
-    
-    # Rename columns for clarity
-    beep_df = beep_df.rename(columns={
-        event_col: 'Event_Type',
-        time_col: 'Timestamp_Seconds'
-    })
-    
-    # Reorder columns
-    output_columns = ['Beep_Number', 'Beep_Label', 'Event_Type', 'Timestamp_Seconds', 'Spacing_from_Previous']
-    output_columns = [col for col in output_columns if col in beep_df.columns]
-    beep_df = beep_df[output_columns]
-    
-    print("\n" + "="*60)
-    print("ALIGNMENT BEEPS IDENTIFIED:")
-    print("="*60)
-    
-    for idx, row in beep_df.iterrows():
-        beep_num = row['Beep_Label']
-        timestamp = row['Timestamp_Seconds']
-        print(f"{beep_num}: {timestamp:.6f}s")
-    
-    # Calculate spacing statistics
-    spacings = np.diff(beep_df['Timestamp_Seconds'].values)
-    avg_spacing_ms = np.mean(spacings) * 1000
-    spacing_variation_ms = (np.max(spacings) - np.min(spacings)) * 1000
-    
-    print("\nSpacing verification:")
-    print(f"  Average spacing: {avg_spacing_ms:.3f}ms")
-    print(f"  Expected spacing: {EXPECTED_SPACING_MS}ms")
-    print(f"  Error: {abs(avg_spacing_ms - EXPECTED_SPACING_MS):.3f}ms")
-    print(f"  Variation: {spacing_variation_ms:.3f}ms")
-    
-    print("\nFIRST BEEP TIMESTAMP:")
-    print(f"  {beep_df.iloc[0]['Timestamp_Seconds']:.6f} seconds")
-    
-    # Generate output filename in current directory or specified output directory
+
+    # Map each beep time back to its row (first match, so duplicate timestamps can't repeat a row).
+    rows = [int(np.flatnonzero(timestamps == t)[0]) for t in beep_times]
+    beep_df = evt32_df.iloc[rows].copy()
+    spacings = np.diff(beep_times)
+    beep_df['Beep_Number'] = range(1, BEEP_COUNT + 1)
+    beep_df['Beep_Label'] = [f'Beep_{i}' for i in range(1, BEEP_COUNT + 1)]
+    beep_df['Spacing_from_Previous'] = [None] + [f"{s * 1000:.3f} ms" for s in spacings]
+    beep_df = beep_df.rename(columns={EVENT_COL: 'Event_Type', TIME_COL: 'Timestamp_Seconds'})
+    beep_df = beep_df[['Beep_Number', 'Beep_Label', 'Event_Type', 'Timestamp_Seconds',
+                       'Spacing_from_Previous']].reset_index(drop=True)
+
+    print("\nALIGNMENT BEEPS IDENTIFIED:")
+    for _, row in beep_df.iterrows():
+        print(f"{row['Beep_Label']}: {row['Timestamp_Seconds']:.6f}s")
+    print(f"Spacing mean {np.mean(spacings) * 1000:.3f}ms "
+          f"(variation {(np.max(spacings) - np.min(spacings)) * 1000:.3f}ms)")
+
     base_name = os.path.splitext(os.path.basename(csv_file_path))[0]
-    
-    if output_dir is None:
-        output_dir = os.getcwd()  # Current working directory
-    
-    output_file = os.path.join(output_dir, f"{base_name}_alignment_beeps.xlsx")
-    
-    # Save to Excel
+    output_file = os.path.join(output_dir or os.getcwd(), f"{base_name}_alignment_beeps.xlsx")
     beep_df.to_excel(output_file, index=False, engine='openpyxl')
-    
-    print(f"\n{'='*60}")
-    print(f"✓ Alignment beeps saved to: {output_file}")
-    print('='*60)
-    
+    print(f"Alignment beeps saved to: {output_file}")
     return beep_df
 
 
@@ -191,7 +110,7 @@ def main():
             csv_file = os.path.join(data_folder, csv_filename)
         else:
             # Find CSV files in folder
-            csv_files = [f for f in os.listdir(data_folder) if f.endswith('.csv')]
+            csv_files = sorted(f for f in os.listdir(data_folder) if f.endswith('.csv'))
             
             if len(csv_files) == 0:
                 print(f"ERROR: No CSV files found in {data_folder}")
