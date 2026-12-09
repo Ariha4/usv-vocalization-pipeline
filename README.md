@@ -59,6 +59,7 @@ usv_pipeline/
   rater_setup.py       # CLI helpers for the manual-validation workflow
   live.py              # streaming detection from a replayed WAV or live input
   params.py            # loads + validates detection parameter JSON files
+  sync.py              # beep-train search + audio-to-event clock offset (CLI)
 default_params/
   25kHz_with_trial_starts.json   # example tuned detection parameters
 tests/
@@ -67,6 +68,7 @@ tests/
   test_trials.py         # trial-assignment / lever-press-latency tests
   test_live.py           # streaming detection tests on synthetic recordings
   test_params.py         # parameter-file validation tests
+  test_alignment.py      # beep detection, EVT32 parsing and clock offset on synthetic data
 ```
 
 ## Getting started
@@ -116,6 +118,31 @@ A built-in laptop microphone samples at 44.1/48 kHz, which is too low to capture
 file-replay mode is how the streaming path is tested. `tests/test_live.py` checks it on
 synthetic recordings: every call is found exactly once (including calls that straddle frame
 boundaries), results don't depend on block size, and calls are reported within one frame.
+
+## Aligning audio with behavioral events
+
+The behavioral rig plays five tones 254 ms apart at the start of each session and logs each one
+as an EVT32 marker, while the ultrasonic microphone records the same tones. `usv_pipeline/sync.py`
+finds that beep train in both streams and reports the offset between the two clocks:
+
+```
+$ python -m usv_pipeline.sync session.wav session_events.csv   # synthetic test recording
+audio beeps (s): 17.999000, 18.253062, 18.507062, 18.761063, 19.015062
+event CSV beeps (s): 11.500000, 11.754000, 12.008000, 12.262000, 12.516000
+
+Clock offset: audio_time = event_time +6.499050 s
+Per-beep residuals (ms): -0.05, +0.01, +0.01, +0.01, +0.01
+```
+
+- Both detectors share one search (`find_beep_train`): each beep must land within 10 ms of one
+  spacing after the previous one, and unrelated events in between (a noise onset, another
+  marker) are skipped instead of breaking the train.
+- The offset is the mean of the five per-beep differences. If any pair is more than 5 ms from
+  that mean (`--max-residual-ms`), the trains don't correspond and the command exits with an
+  error rather than printing an offset that can't be trusted.
+- The single-stream tools are still available: `python -m usv_pipeline.detect_beeps session.wav
+  [labels.txt] [--plot]` writes Audacity labels for the audio beeps, and
+  `python -m usv_pipeline.evt32_detector events.csv` writes the five EVT32 rows to Excel.
 
 ## Parameter files
 

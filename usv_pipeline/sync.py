@@ -4,7 +4,12 @@ At the start of a session the behavioral rig plays five tones ~254 ms apart and 
 as an EVT32 marker. The same tones are picked up by the ultrasonic microphone. Finding the beep
 train in both streams gives five matched time pairs, and the offset between the two clocks is
 the average difference between them.
+
+    python -m usv_pipeline.sync session.wav session_events.csv
 """
+
+import argparse
+import sys
 
 import numpy as np
 
@@ -65,3 +70,38 @@ def clock_offset(audio_beeps, event_beeps, max_residual=0.005):
             f"(limit {max_residual * 1000:.1f} ms); check both detections before aligning"
         )
     return offset, residuals
+
+
+def main(argv=None):
+    from usv_pipeline.detect_beeps import find_beep_onsets, load_alignment_window
+    from usv_pipeline.evt32_detector import TIME_COL, load_evt32_events
+
+    parser = argparse.ArgumentParser(description="Compute the audio-to-event clock offset from alignment beeps.")
+    parser.add_argument("wav", help="session audio containing the alignment beeps")
+    parser.add_argument("csv", help="behavioral event export containing EVT32 beep markers")
+    parser.add_argument("--max-residual-ms", type=float, default=5.0,
+                        help="largest allowed per-beep disagreement after the offset is removed")
+    args = parser.parse_args(argv)
+
+    audio, sample_rate = load_alignment_window(args.wav)
+    audio_beeps = find_beep_train(find_beep_onsets(audio, sample_rate)[0])
+    event_beeps = find_beep_train(load_evt32_events(args.csv)[TIME_COL].to_numpy(dtype=float))
+    for name, beeps in (("audio", audio_beeps), ("event CSV", event_beeps)):
+        if beeps is None:
+            print(f"error: no {BEEP_COUNT}-beep alignment train found in the {name}", file=sys.stderr)
+            return 1
+        print(f"{name} beeps (s): " + ", ".join(f"{t:.6f}" for t in beeps))
+
+    try:
+        offset, residuals = clock_offset(audio_beeps, event_beeps, args.max_residual_ms / 1000)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"\nClock offset: audio_time = event_time {offset:+.6f} s")
+    print("Per-beep residuals (ms): " + ", ".join(f"{r * 1000:+.2f}" for r in residuals))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
