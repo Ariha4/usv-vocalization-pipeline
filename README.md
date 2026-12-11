@@ -60,6 +60,7 @@ usv_pipeline/
   live.py              # streaming detection from a replayed WAV or live input
   params.py            # loads + validates detection parameter JSON files
   sync.py              # beep-train search + audio-to-event clock offset (CLI)
+cpp/                   # C++17 port of the streaming detector (CMake + GoogleTest, see cpp/README.md)
 default_params/
   25kHz_with_trial_starts.json   # example tuned detection parameters
 tests/

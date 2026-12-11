@@ -14,3 +14,6 @@ USV_DATA/40kHz/*
 !USV_DATA/25kHz/.gitkeep
 !USV_DATA/40kHz/.gitkeep
 exported_usvs/
+
+# C++ build output
+cpp/build*/
