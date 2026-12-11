@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-add_library(usv_detector src/dsp.cpp)
+add_library(usv_detector src/dsp.cpp src/detector.cpp)
 target_include_directories(usv_detector PUBLIC include)
 target_compile_options(usv_detector PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
@@ -24,7 +24,7 @@ if(USV_BUILD_TESTS)
   FetchContent_MakeAvailable(googletest)
 
   enable_testing()
-  add_executable(usv_tests tests/test_dsp.cpp)
+  add_executable(usv_tests tests/test_dsp.cpp tests/test_detector.cpp tests/test_allocation.cpp)
   target_link_libraries(usv_tests PRIVATE usv_detector GTest::gtest_main)
   target_compile_options(usv_tests PRIVATE -Wall -Wextra -Werror)
   include(GoogleTest)
