@@ -23,6 +23,11 @@ target_include_directories(usv_detector PUBLIC include)
 target_link_libraries(usv_detector PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(usv_detector PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
+# Command-line detector, used by the Python parity test and the benchmark script.
+add_executable(usv_detect tools/usv_detect.cpp)
+target_link_libraries(usv_detect PRIVATE usv_detector)
+target_compile_options(usv_detect PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
 option(USV_BUILD_TESTS "Build the unit tests" ON)
 if(USV_BUILD_TESTS)
   # GoogleTest is downloaded at configure time and built with the project, pinned to a release

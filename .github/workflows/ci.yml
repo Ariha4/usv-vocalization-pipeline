@@ -46,3 +46,30 @@ jobs:
 
       - name: Run tests
         run: ctest --test-dir cpp/build --output-on-failure
+
+  parity:
+    name: Python vs C++ parity
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Build the C++ detector (no unit tests; the cpp job runs those)
+        run: |
+          cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release -DUSV_BUILD_TESTS=OFF
+          cmake --build cpp/build --target usv_detect --parallel
+
+      # USV_REQUIRE_CPP=1 turns "binary not found" into a failure instead of a skip.
+      - name: Run parity and benchmark tests
+        env:
+          USV_REQUIRE_CPP: "1"
+        run: pytest -v tests/test_cpp_parity.py tests/test_benchmark.py
