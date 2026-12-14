@@ -90,6 +90,22 @@ cmake --build cpp/build --target usv_detect
 USV_REQUIRE_CPP=1 pytest tests/test_cpp_parity.py
 ```
 
+## Benchmark
+
+```bash
+python -m scripts.benchmark_detectors --seconds 60 --output benchmark_results.json
+```
+
+Times each detector's `feed()` on every 10 ms block of a synthetic recording and writes latency
+percentiles, throughput (seconds of audio per second of compute) and a description of the
+machine to the output file. Two kinds of block show up: most only copy samples into the buffer,
+and one in 50 also analyzes a full 1 s frame, so look at the median and the p99 separately.
+
+On the machine this was first run on, the C++ copy-only blocks were far faster than Python's
+(whose buffer is re-concatenated on every block), but frame blocks were slower: the hand-written
+FFT in `dsp.cpp` takes about three times as long as numpy's on a 250,000-point frame, and each
+frame needs two. A faster FFT is the next optimization; rerun the benchmark to measure it.
+
 ## Differences from the Python version
 
 - Samples at or beyond full scale are clamped to the int16 range. numpy's conversion overflows

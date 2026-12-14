@@ -17,3 +17,4 @@ exported_usvs/
 
 # C++ build output
 cpp/build*/
+benchmark_results.json
